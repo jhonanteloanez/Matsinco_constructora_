@@ -3,6 +3,25 @@ import nodemailer from "nodemailer";
 const recipients = ["gerencia@matsincosrl.com", "proyectos@matsincosrl.com"];
 const maxBriefLength = 16000;
 
+function getSmtpFailureMessage(error) {
+  const code = String(error?.code || "").toUpperCase();
+  const responseCode = Number(error?.responseCode);
+
+  if (code === "EAUTH" || responseCode === 535) {
+    return "El servidor de correo rechazó la autenticación. Revisa en Vercel que SMTP_USER sea gerencia@matsincosrl.com y actualiza SMTP_PASSWORD con la contraseña vigente de esa cuenta.";
+  }
+  if (["ENOTFOUND", "EAI_AGAIN"].includes(code)) {
+    return "No se pudo encontrar mail.matsincosrl.com. Avancehost debe revisar el DNS del servidor de correo.";
+  }
+  if (["ETIMEDOUT", "ECONNECTION", "ESOCKET", "ETLS"].includes(code)) {
+    return "No se pudo establecer conexión segura con mail.matsincosrl.com por SMTP. Pide a Avancehost verificar que permita conexiones desde Vercel por el puerto 465 con SSL/TLS.";
+  }
+  if (code === "EENVELOPE" || [550, 553].includes(responseCode)) {
+    return "El servidor rechazó el remitente o los destinatarios. Revisa SMTP_FROM y confirma con Avancehost que gerencia@matsincosrl.com puede enviar a Gerencia y Proyectos.";
+  }
+  return "El servidor de correo rechazó la solicitud. Revisa el registro de ejecución en Vercel o consulta a Avancehost.";
+}
+
 export default async function handler(request, response) {
   response.setHeader("Cache-Control", "no-store");
   if (request.method !== "POST") {
@@ -55,7 +74,12 @@ export default async function handler(request, response) {
 
     return response.status(200).json({ ok: true });
   } catch (error) {
-    console.error("Falló el envío de una solicitud Matsinco:", error?.message || "error desconocido");
-    return response.status(502).json({ error: "No se pudo enviar ahora. Inténtalo nuevamente en unos minutos." });
+    console.error("Falló el envío de una solicitud Matsinco:", JSON.stringify({
+      code: error?.code || "UNKNOWN",
+      responseCode: error?.responseCode || null,
+      command: error?.command || null,
+      message: error?.message || "error desconocido",
+    }));
+    return response.status(502).json({ error: getSmtpFailureMessage(error) });
   }
 }
