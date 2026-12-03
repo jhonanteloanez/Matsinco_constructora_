@@ -379,7 +379,7 @@ function DetailSegment({ step, value, focusIndex, onFocusIndex, onSelect, onPrev
   );
 }
 
-function LeadForm({ lead, onChange, onFiles, onSubmit }) {
+function LeadForm({ lead, onChange, onFiles, onSubmit, sending }) {
   const [phoneTouched, setPhoneTouched] = useState(false);
   const phoneError = phoneTouched && Boolean(lead.phone) && !isValidPhone(lead.phone);
   return (
@@ -434,10 +434,10 @@ function LeadForm({ lead, onChange, onFiles, onSubmit }) {
           aria-describedby="files-hint"
           onChange={(event) => onFiles(Array.from(event.target.files || []).map((file) => file.name))}
         />
-        <span id="files-hint">{lead.files?.length ? `Referencias: ${lead.files.join(", ")}. ` : ""}Aquí solo se guardan los nombres. Adjunta los archivos al compartir la consulta por WhatsApp.</span>
+        <span id="files-hint">{lead.files?.length ? `Referencias: ${lead.files.join(", ")}. ` : ""}Aquí solo se guardan los nombres. Para compartirlos, adjúntalos manualmente en WhatsApp.</span>
       </div>
-      <button className="primary full" disabled={!lead.name.trim() || !isValidPhone(lead.phone)}>
-        Revisar mi consulta
+      <button className="primary full" disabled={sending || !lead.name.trim() || !isValidPhone(lead.phone)}>
+        {sending ? "Enviando tu consulta…" : "Enviar consulta y revisar resumen"}
         <ArrowRight size={19} />
       </button>
     </form>
@@ -485,6 +485,7 @@ function BriefPreview({ project, phase, details, onEdit }) {
 
 function App() {
   const rootRef = useRef(null);
+  const emailRequestInFlight = useRef(false);
   const initialStage = useRef(true);
   const [quoteEntered, setQuoteEntered] = useState(false);
   const [resetRequested, setResetRequested] = useState(false);
@@ -498,6 +499,7 @@ function App() {
   const [briefAction, setBriefAction] = useState("");
   const [sendingQuote, setSendingQuote] = useState(false);
   const [quoteSent, setQuoteSent] = useState(false);
+  const [quoteEmailError, setQuoteEmailError] = useState("");
   const [saveStatus, setSaveStatus] = useState(savedBrief ? "Brief restaurado" : "");
   const [stage, setStage] = useState(savedBrief?.stage || 0);
   const [avatarMode, setAvatarMode] = useState(savedBrief?.avatarMode || "idle");
@@ -639,7 +641,7 @@ function App() {
   const resetBrief = () => {
     setProject(null); setPhase(null); setDetails({});
     setLead({ name: "", phone: "", note: "", files: [] });
-    setLeadConfirmed(false); setQuoteSent(false); setBriefAction(""); setSaveStatus("");
+    setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); setBriefAction(""); setSaveStatus("");
     try { window.localStorage.removeItem(storageKey); } catch {}
     setStage(0); setAvatarMode("idle"); setDemoMode(false); setResetRequested(false);
   };
@@ -671,6 +673,7 @@ function App() {
   const setDetail = (key, value) => {
     setLeadConfirmed(false);
     setQuoteSent(false);
+    setQuoteEmailError("");
     setDemoMode(false);
     setDetails((current) => ({ ...current, [key]: value }));
     setAvatarMode(projectHoldAvatars[activeProject?.id] || detailAvatarModes[key] || "thinking");
@@ -681,6 +684,7 @@ function App() {
     setLead((current) => ({ ...current, [key]: value }));
     setLeadConfirmed(false);
     setQuoteSent(false);
+    setQuoteEmailError("");
     setBriefAction("");
     setAvatarMode(projectHoldAvatars[activeProject?.id] || "thinking");
   };
@@ -689,6 +693,7 @@ function App() {
     setLead((current) => ({ ...current, files }));
     setLeadConfirmed(false);
     setQuoteSent(false);
+    setQuoteEmailError("");
     setBriefAction("");
     setAvatarMode(projectHoldAvatars[activeProject?.id] || "inspect");
   };
@@ -716,9 +721,10 @@ function App() {
   };
 
   const sendQuoteByEmail = async () => {
-    if (sendingQuote || quoteSent || !leadReady) return;
+    if (emailRequestInFlight.current || quoteSent || !lead.name.trim() || !isValidPhone(lead.phone)) return;
+    emailRequestInFlight.current = true;
     setSendingQuote(true);
-    setBriefAction("");
+    setQuoteEmailError("");
     try {
       const response = await fetch("/api/send-quote", {
         method: "POST",
@@ -728,10 +734,11 @@ function App() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "No se pudo enviar. Inténtalo nuevamente.");
       setQuoteSent(true);
-      setBriefAction("Solicitud enviada a Matsinco. Te contactaremos pronto.");
+      setQuoteEmailError("");
     } catch (error) {
-      setBriefAction(error.message || "No se pudo enviar. Inténtalo nuevamente.");
+      setQuoteEmailError(error.message || "No se pudo enviar. Inténtalo nuevamente.");
     } finally {
+      emailRequestInFlight.current = false;
       setSendingQuote(false);
     }
   };
@@ -820,6 +827,8 @@ function App() {
                       setDemoMode(false);
                       setPreview(null);
                       setLeadConfirmed(false);
+                      setQuoteSent(false);
+                      setQuoteEmailError("");
                       }}
                     />
                   ))}
@@ -850,6 +859,8 @@ function App() {
                       setDemoMode(false);
                       setPreview(null);
                       setLeadConfirmed(false);
+                      setQuoteSent(false);
+                      setQuoteEmailError("");
                       }}
                     />
                   ))}
@@ -885,6 +896,7 @@ function App() {
                 <p className="panel-note">Para cerrar el brief, deja tus datos de contacto.</p>
                 <LeadForm
                   lead={lead}
+                  sending={sendingQuote}
                   onChange={updateLead}
                   onFiles={updateLeadFiles}
                   onSubmit={(event) => {
@@ -892,6 +904,7 @@ function App() {
                     if (lead.name.trim() && isValidPhone(lead.phone)) {
                       setLeadConfirmed(true);
                       setAvatarMode("complete");
+                      void sendQuoteByEmail();
                     }
                   }}
                 />
@@ -904,7 +917,7 @@ function App() {
                   <Check size={22} />
                 </div>
                 <h3>Tu consulta está preparada</h3>
-                <p>{quoteSent ? "Matsinco recibió tu solicitud y se pondrá en contacto contigo." : "Revisa tus respuestas y envía tu solicitud directamente a Matsinco."}</p>
+                <p>{quoteSent ? "Matsinco recibió tu solicitud y se pondrá en contacto contigo." : "Tu solicitud se envía automáticamente por correo al confirmar tus datos. WhatsApp es opcional."}</p>
                 <div className="mission-result">
                   <span>
                     <small>Prioridad</small>
@@ -941,13 +954,13 @@ function App() {
                   ))}
                   <div>
                     <dt>Nombre</dt>
-                    <dd>{lead.name}</dd><button className="edit-link" aria-label="Editar nombre" onClick={() => setLeadConfirmed(false)}>Editar</button>
+                    <dd>{lead.name}</dd><button className="edit-link" aria-label="Editar nombre" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button>
                   </div>
                   <div>
                     <dt>Teléfono</dt>
-                    <dd>{lead.phone}</dd><button className="edit-link" aria-label="Editar teléfono" onClick={() => setLeadConfirmed(false)}>Editar</button>
+                    <dd>{lead.phone}</dd><button className="edit-link" aria-label="Editar teléfono" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button>
                   </div>
-                  {lead.note && <div><dt>Detalle</dt><dd>{lead.note}</dd><button className="edit-link" aria-label="Editar detalle" onClick={() => setLeadConfirmed(false)}>Editar</button></div>}
+                  {lead.note && <div><dt>Detalle</dt><dd>{lead.note}</dd><button className="edit-link" aria-label="Editar detalle" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button></div>}
                   <div>
                     <dt>Archivos</dt>
                     <dd>{lead.files?.length ? lead.files.join(", ") : "No registrados"}</dd>
@@ -971,11 +984,10 @@ function App() {
                   ))}
                 </div>
                 <div className="brief-actions" aria-live="polite">
-                  <button className="primary full" type="button" onClick={sendQuoteByEmail} disabled={sendingQuote || quoteSent}>
-                    <Send size={17} />
-                    {sendingQuote ? "Enviando solicitud…" : quoteSent ? "Solicitud enviada" : "Enviar solicitud a Matsinco"}
-                  </button>
-                  {briefAction && <small role="status">{briefAction}</small>}
+                  <div className={`email-status ${quoteSent ? "is-sent" : quoteEmailError ? "has-error" : ""}`} role="status" aria-live="polite">
+                    {sendingQuote ? <><span className="email-status-dot" /> Enviando la solicitud a Matsinco…</> : quoteSent ? <><Check size={16} /> Solicitud enviada a Gerencia y Proyectos.</> : quoteEmailError ? <><span>{quoteEmailError}</span><button className="secondary-action" type="button" onClick={sendQuoteByEmail} disabled={sendingQuote}>Reintentar envío</button></> : <>No se pudo confirmar un envío para este resumen. <button className="secondary-action" type="button" onClick={sendQuoteByEmail} disabled={sendingQuote}><Send size={15} /> Enviar solicitud</button></>}
+                  </div>
+                  {briefAction && <small className="brief-feedback" role="status">{briefAction}</small>}
                   <button className="secondary-action" onClick={copyBrief}>
                     <ClipboardCheck size={17} />
                     Copiar brief
@@ -989,7 +1001,7 @@ function App() {
                   {companyWhatsAppNumber ? "Enviar a Matsinco por WhatsApp" : "Compartir por WhatsApp"}
                   <Send size={19} />
                 </a>
-                <p className="share-note">El envío por correo incluye tus respuestas y datos de contacto. Los documentos seleccionados se registran por nombre; puedes adjuntarlos por WhatsApp.</p>
+                <p className="share-note">El correo incluye tus respuestas y datos de contacto. Los archivos elegidos se registran por nombre; para compartirlos, adjúntalos manualmente en WhatsApp.</p>
               </div>
             )}
           </div>
@@ -1002,7 +1014,7 @@ function App() {
             <button className="ghost reset-button" onClick={() => setResetRequested(true)}><RotateCcw size={16} />Empezar de nuevo</button>
           </div>
           {resetRequested && <div className="reset-confirm" role="group" aria-label="Confirmar reinicio"><p>¿Empezar otra consulta? Se borrarán las respuestas de este navegador.</p><div><button className="secondary-action" onClick={() => setResetRequested(false)}>Conservar respuestas</button><button className="primary" onClick={resetBrief}>Sí, empezar de nuevo</button></div></div>}
-          <p className="wizard-footnote"><ShieldCheck size={14} /> Preparar la consulta no envía tus datos.</p>
+          <p className="wizard-footnote"><ShieldCheck size={14} /> Al confirmar tus datos, la solicitud se envía a Matsinco.</p>
         </aside>
       </section>
 
