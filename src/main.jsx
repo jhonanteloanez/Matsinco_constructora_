@@ -496,6 +496,8 @@ function App() {
   const [lead, setLead] = useState(savedBrief?.lead || { name: "", phone: "", note: "", files: [] });
   const [leadConfirmed, setLeadConfirmed] = useState(Boolean(savedBrief?.leadConfirmed));
   const [briefAction, setBriefAction] = useState("");
+  const [sendingQuote, setSendingQuote] = useState(false);
+  const [quoteSent, setQuoteSent] = useState(false);
   const [saveStatus, setSaveStatus] = useState(savedBrief ? "Brief restaurado" : "");
   const [stage, setStage] = useState(savedBrief?.stage || 0);
   const [avatarMode, setAvatarMode] = useState(savedBrief?.avatarMode || "idle");
@@ -637,7 +639,7 @@ function App() {
   const resetBrief = () => {
     setProject(null); setPhase(null); setDetails({});
     setLead({ name: "", phone: "", note: "", files: [] });
-    setLeadConfirmed(false); setBriefAction(""); setSaveStatus("");
+    setLeadConfirmed(false); setQuoteSent(false); setBriefAction(""); setSaveStatus("");
     try { window.localStorage.removeItem(storageKey); } catch {}
     setStage(0); setAvatarMode("idle"); setDemoMode(false); setResetRequested(false);
   };
@@ -668,6 +670,7 @@ function App() {
 
   const setDetail = (key, value) => {
     setLeadConfirmed(false);
+    setQuoteSent(false);
     setDemoMode(false);
     setDetails((current) => ({ ...current, [key]: value }));
     setAvatarMode(projectHoldAvatars[activeProject?.id] || detailAvatarModes[key] || "thinking");
@@ -677,6 +680,7 @@ function App() {
   const updateLead = (key, value) => {
     setLead((current) => ({ ...current, [key]: value }));
     setLeadConfirmed(false);
+    setQuoteSent(false);
     setBriefAction("");
     setAvatarMode(projectHoldAvatars[activeProject?.id] || "thinking");
   };
@@ -684,6 +688,7 @@ function App() {
   const updateLeadFiles = (files) => {
     setLead((current) => ({ ...current, files }));
     setLeadConfirmed(false);
+    setQuoteSent(false);
     setBriefAction("");
     setAvatarMode(projectHoldAvatars[activeProject?.id] || "inspect");
   };
@@ -708,6 +713,27 @@ function App() {
     link.remove();
     URL.revokeObjectURL(url);
     setBriefAction("Brief descargado");
+  };
+
+  const sendQuoteByEmail = async () => {
+    if (sendingQuote || quoteSent || !leadReady) return;
+    setSendingQuote(true);
+    setBriefAction("");
+    try {
+      const response = await fetch("/api/send-quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: briefText, name: lead.name.trim(), phone: lead.phone.trim() }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "No se pudo enviar. Inténtalo nuevamente.");
+      setQuoteSent(true);
+      setBriefAction("Solicitud enviada a Matsinco. Te contactaremos pronto.");
+    } catch (error) {
+      setBriefAction(error.message || "No se pudo enviar. Inténtalo nuevamente.");
+    } finally {
+      setSendingQuote(false);
+    }
   };
 
   return (
@@ -878,7 +904,7 @@ function App() {
                   <Check size={22} />
                 </div>
                 <h3>Tu consulta está preparada</h3>
-                <p>Aún no se ha enviado. Revisa tus respuestas y comparte el brief para iniciar la conversación.</p>
+                <p>{quoteSent ? "Matsinco recibió tu solicitud y se pondrá en contacto contigo." : "Revisa tus respuestas y envía tu solicitud directamente a Matsinco."}</p>
                 <div className="mission-result">
                   <span>
                     <small>Prioridad</small>
@@ -945,6 +971,11 @@ function App() {
                   ))}
                 </div>
                 <div className="brief-actions" aria-live="polite">
+                  <button className="primary full" type="button" onClick={sendQuoteByEmail} disabled={sendingQuote || quoteSent}>
+                    <Send size={17} />
+                    {sendingQuote ? "Enviando solicitud…" : quoteSent ? "Solicitud enviada" : "Enviar solicitud a Matsinco"}
+                  </button>
+                  {briefAction && <small role="status">{briefAction}</small>}
                   <button className="secondary-action" onClick={copyBrief}>
                     <ClipboardCheck size={17} />
                     Copiar brief
@@ -953,13 +984,12 @@ function App() {
                     <Download size={17} />
                     Descargar
                   </button>
-                  {briefAction && <small>{briefAction}</small>}
                 </div>
                 <a className="primary full" href={whatsappMessage} target="_blank" rel="noreferrer">
                   {companyWhatsAppNumber ? "Enviar a Matsinco por WhatsApp" : "Compartir por WhatsApp"}
                   <Send size={19} />
                 </a>
-                <p className="share-note">{companyWhatsAppNumber ? "WhatsApp abrirá el mensaje para que confirmes el envío." : "En esta demo eliges el destinatario en WhatsApp. El número oficial de Matsinco está pendiente de configurar."} Los archivos se adjuntan allí por separado.</p>
+                <p className="share-note">El envío por correo incluye tus respuestas y datos de contacto. Los documentos seleccionados se registran por nombre; puedes adjuntarlos por WhatsApp.</p>
               </div>
             )}
           </div>
