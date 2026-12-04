@@ -306,6 +306,11 @@ function isValidPhone(value) {
   return /^[+()\d\s.-]+$/.test(value) && value.replace(/\D/g, "").length >= 7 && value.replace(/\D/g, "").length <= 15;
 }
 
+function isValidEmail(value) {
+  const trimmed = value.trim();
+  return trimmed.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
 function readSavedBrief() {
   try {
     const saved = window.localStorage.getItem(storageKey);
@@ -314,12 +319,13 @@ function readSavedBrief() {
     const project = projectTypes.find((item) => item.id === data.project?.id) || null;
     const phase = phases.find((item) => item.id === data.phase?.id) || null;
     const details = Object.fromEntries(detailSteps.filter((step) => step.options.includes(data.details?.[step.id])).map((step) => [step.id, data.details[step.id]]));
-    const lead = Object.fromEntries(["name", "phone", "note"].map((key) => [key, typeof data.lead?.[key] === "string" ? data.lead[key] : ""]));
+    const lead = Object.fromEntries(["name", "phone", "email", "note"].map((key) => [key, typeof data.lead?.[key] === "string" ? data.lead[key] : ""]));
     lead.files = Array.isArray(data.lead?.files) ? data.lead.files.filter((file) => typeof file === "string") : [];
-    if (!project && !phase && !Object.keys(details).length && !lead.name && !lead.phone && !lead.note) return null;
+    if (!project && !phase && !Object.keys(details).length && !lead.name && !lead.phone && !lead.email && !lead.note) return null;
     const firstMissing = !project ? 0 : !phase ? 1 : detailSteps.findIndex((step) => !details[step.id]);
     const stage = !project ? 0 : !phase ? 1 : firstMissing >= 0 ? firstMissing + 2 : stageNames.length - 1;
-    return { project, phase, details, lead, stage, leadConfirmed: Boolean(data.leadConfirmed && lead.name.trim() && isValidPhone(lead.phone)), avatarMode: "idle" };
+    const emailValid = !lead.email.trim() || isValidEmail(lead.email);
+    return { project, phase, details, lead, stage, leadConfirmed: Boolean(data.leadConfirmed && lead.name.trim() && isValidPhone(lead.phone) && emailValid), avatarMode: "idle" };
   } catch {
     return null;
   }
@@ -381,7 +387,10 @@ function DetailSegment({ step, value, focusIndex, onFocusIndex, onSelect, onPrev
 
 function LeadForm({ lead, onChange, onFiles, onSubmit, sending }) {
   const [phoneTouched, setPhoneTouched] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
   const phoneError = phoneTouched && Boolean(lead.phone) && !isValidPhone(lead.phone);
+  const emailInvalid = Boolean(lead.email.trim()) && !isValidEmail(lead.email);
+  const emailError = emailTouched && emailInvalid;
   return (
     <form className="lead-form" onSubmit={onSubmit}>
       <div>
@@ -414,6 +423,23 @@ function LeadForm({ lead, onChange, onFiles, onSubmit, sending }) {
         <small id="phone-hint" className={`field-hint ${phoneError ? "field-error" : ""}`}>{phoneError ? "Revisa el teléfono: usa de 7 a 15 dígitos y el código de país." : "Incluye el código de país. Ej.: +591 70000000"}</small>
       </div>
       <div className="wide">
+        <label htmlFor="lead-email">Correo electrónico <small>Opcional</small></label>
+        <input
+          id="lead-email"
+          type="email"
+          inputMode="email"
+          maxLength={254}
+          aria-describedby="email-hint"
+          aria-invalid={emailError}
+          onBlur={() => setEmailTouched(true)}
+          value={lead.email}
+          onChange={(event) => onChange("email", event.target.value)}
+          placeholder="tu@correo.com"
+          autoComplete="email"
+        />
+        <small id="email-hint" className={`field-hint ${emailError ? "field-error" : ""}`}>{emailError ? "Ingresa un correo electrónico válido." : "Si lo incluyes, Matsinco podrá responderte directamente por correo."}</small>
+      </div>
+      <div className="wide">
         <label htmlFor="lead-note">Cuéntanos un poco más <small>Opcional</small></label>
         <textarea
           id="lead-note"
@@ -436,7 +462,7 @@ function LeadForm({ lead, onChange, onFiles, onSubmit, sending }) {
         />
         <span id="files-hint">{lead.files?.length ? `Referencias: ${lead.files.join(", ")}. ` : ""}Aquí solo se guardan los nombres. Para compartirlos, adjúntalos manualmente en WhatsApp.</span>
       </div>
-      <button className="primary full" disabled={sending || !lead.name.trim() || !isValidPhone(lead.phone)}>
+      <button className="primary full" disabled={sending || !lead.name.trim() || !isValidPhone(lead.phone) || emailInvalid}>
         {sending ? "Enviando tu consulta…" : "Enviar consulta y revisar resumen"}
         <ArrowRight size={19} />
       </button>
@@ -494,7 +520,7 @@ function App() {
   const [project, setProject] = useState(savedBrief?.project || null);
   const [phase, setPhase] = useState(savedBrief?.phase || null);
   const [details, setDetails] = useState(savedBrief?.details || {});
-  const [lead, setLead] = useState(savedBrief?.lead || { name: "", phone: "", note: "", files: [] });
+  const [lead, setLead] = useState(savedBrief?.lead || { name: "", phone: "", email: "", note: "", files: [] });
   const [leadConfirmed, setLeadConfirmed] = useState(Boolean(savedBrief?.leadConfirmed));
   const [briefAction, setBriefAction] = useState("");
   const [sendingQuote, setSendingQuote] = useState(false);
@@ -509,7 +535,8 @@ function App() {
   const activeProject = projectTypes.find((item) => item.id === project?.id);
   const activePhase = phases.find((item) => item.id === phase?.id);
   const currentDetail = detailSteps[stage - 2];
-  const leadReady = leadConfirmed && Boolean(lead.name.trim() && isValidPhone(lead.phone));
+  const emailValid = !lead.email.trim() || isValidEmail(lead.email);
+  const leadReady = leadConfirmed && Boolean(lead.name.trim() && isValidPhone(lead.phone) && emailValid);
   const completedCount = (project ? 1 : 0) + (phase ? 1 : 0) + Object.keys(details).length + (leadReady ? 1 : 0);
   const ready = completedCount === detailSteps.length + 3 && stage === stageNames.length - 1;
   const stageTitle = ready ? "Revisa tu consulta" : stage === 0 ? "¿Qué quieres construir?" : stage === 1 ? "¿En qué te ayudamos?" : currentDetail?.label || "¿Cómo te contactamos?";
@@ -527,6 +554,7 @@ function App() {
       `Contacto preferido: ${details.contacto || "Pendiente"}`,
       `Nombre: ${lead.name || "Pendiente"}`,
       `Teléfono: ${lead.phone || "Pendiente"}`,
+      ...(lead.email.trim() ? [`Correo: ${lead.email.trim()}`] : []),
       `Detalle: ${lead.note || "Sin detalle adicional"}`,
       `Archivos de referencia: ${lead.files?.length ? lead.files.join(", ") : "No registrados"}`,
       `Prioridad: ${quoteProfile.urgency}`,
@@ -603,13 +631,13 @@ function App() {
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(payload));
     } catch { setSaveStatus("Guardado local no disponible"); return; }
-    if (project || phase || Object.keys(details).length || lead.name || lead.phone || lead.note) {
+    if (project || phase || Object.keys(details).length || lead.name || lead.phone || lead.email || lead.note) {
       setSaveStatus("Guardado en este equipo");
     }
   }, [avatarMode, details, lead, leadConfirmed, phase, project, stage]);
 
   useEffect(() => {
-    if (!demoMode || project || phase || Object.keys(details).length || lead.name || lead.phone || lead.note) return undefined;
+    if (!demoMode || project || phase || Object.keys(details).length || lead.name || lead.phone || lead.email || lead.note) return undefined;
 
     let index = 0;
     setPreview(demoPreviewItems[index]);
@@ -622,7 +650,7 @@ function App() {
       window.clearInterval(timer);
       setPreview(null);
     };
-  }, [demoMode, details, lead.name, lead.note, lead.phone, phase, project]);
+  }, [demoMode, details, lead.email, lead.name, lead.note, lead.phone, phase, project]);
 
 
   const handleChoiceKeys = (event) => {
@@ -640,7 +668,7 @@ function App() {
   const goToStage = (index) => { setStage(index); setDemoMode(false); setResetRequested(false); };
   const resetBrief = () => {
     setProject(null); setPhase(null); setDetails({});
-    setLead({ name: "", phone: "", note: "", files: [] });
+    setLead({ name: "", phone: "", email: "", note: "", files: [] });
     setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); setBriefAction(""); setSaveStatus("");
     try { window.localStorage.removeItem(storageKey); } catch {}
     setStage(0); setAvatarMode("idle"); setDemoMode(false); setResetRequested(false);
@@ -721,7 +749,7 @@ function App() {
   };
 
   const sendQuoteByEmail = async () => {
-    if (emailRequestInFlight.current || quoteSent || !lead.name.trim() || !isValidPhone(lead.phone)) return;
+    if (emailRequestInFlight.current || quoteSent || !lead.name.trim() || !isValidPhone(lead.phone) || !emailValid) return;
     emailRequestInFlight.current = true;
     setSendingQuote(true);
     setQuoteEmailError("");
@@ -729,7 +757,12 @@ function App() {
       const response = await fetch("/api/send-quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brief: briefText, name: lead.name.trim(), phone: lead.phone.trim() }),
+        body: JSON.stringify({
+          brief: briefText,
+          name: lead.name.trim(),
+          phone: lead.phone.trim(),
+          ...(lead.email.trim() ? { email: lead.email.trim() } : {}),
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "No se pudo enviar. Inténtalo nuevamente.");
@@ -901,7 +934,7 @@ function App() {
                   onFiles={updateLeadFiles}
                   onSubmit={(event) => {
                     event.preventDefault();
-                    if (lead.name.trim() && isValidPhone(lead.phone)) {
+                    if (lead.name.trim() && isValidPhone(lead.phone) && emailValid) {
                       setLeadConfirmed(true);
                       setAvatarMode("complete");
                       void sendQuoteByEmail();
@@ -960,6 +993,7 @@ function App() {
                     <dt>Teléfono</dt>
                     <dd>{lead.phone}</dd><button className="edit-link" aria-label="Editar teléfono" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button>
                   </div>
+                  {lead.email.trim() && <div><dt>Correo</dt><dd>{lead.email.trim()}</dd><button className="edit-link" aria-label="Editar correo" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button></div>}
                   {lead.note && <div><dt>Detalle</dt><dd>{lead.note}</dd><button className="edit-link" aria-label="Editar detalle" onClick={() => { setLeadConfirmed(false); setQuoteSent(false); setQuoteEmailError(""); }}>Editar</button></div>}
                   <div>
                     <dt>Archivos</dt>
