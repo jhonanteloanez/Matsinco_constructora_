@@ -53,7 +53,7 @@ Configura el número oficial de WhatsApp en `companyWhatsAppNumber`, dentro de `
 
 Las respuestas del borrador se guardan en el navegador del visitante. Al enviar el formulario de contacto con «Enviar consulta y revisar resumen», la solicitud se manda automáticamente por correo a gerencia@matsincosrl.com y proyectos@matsincosrl.com usando la función privada `api/send-quote.js`; compartirla por WhatsApp es opcional. Si el envío falla, el resumen muestra el error y permite reintentarlo. Los documentos elegidos se listan por nombre, pero sus contenidos no se suben ni se adjuntan. Leonardo es un asistente virtual representado mediante imágenes estáticas.
 
-Para habilitar el envío, configura en Vercel las variables de Resend: `RESEND_API_KEY`, y opcionalmente `RESEND_FROM_EMAIL` (por defecto `Matsinco Cotizaciones <cotizaciones@matsincosrl.com>`) y `QUOTE_RECIPIENT_EMAIL` (por defecto `gerencia@matsincosrl.com` y `proyectos@matsincosrl.com`, acepta varios correos separados por comas). Usa como remitente una dirección de un dominio verificado en Resend. No guardes las credenciales en GitHub ni en el código del navegador. El archivo `.env.example` muestra los nombres necesarios para desarrollo local.
+Para habilitar el envío, configura en Vercel las variables del correo corporativo: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` y `SMTP_FROM`. Usa como remitente una dirección autorizada por el proveedor SMTP. No guardes las credenciales en GitHub ni en el código del navegador. El archivo `.env.example` muestra los nombres necesarios para desarrollo local.
 
 ## Publicación
 

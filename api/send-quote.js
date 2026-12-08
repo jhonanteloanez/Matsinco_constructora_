@@ -1,33 +1,25 @@
-import { Resend } from "resend";
+import nodemailer from "nodemailer";
 
-const defaultFrom = "Matsinco Cotizaciones <cotizaciones@matsincosrl.com>";
-const defaultRecipients = ["gerencia@matsincosrl.com", "proyectos@matsincosrl.com"];
+const recipients = ["gerencia@matsincosrl.com", "proyectos@matsincosrl.com"];
 const maxBriefLength = 16000;
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function resolveRecipients(rawRecipients) {
-  if (typeof rawRecipients !== "string") return defaultRecipients;
-  const parsed = rawRecipients
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-  return parsed.length ? parsed : defaultRecipients;
-}
+function getSmtpFailureMessage(error) {
+  const code = String(error?.code || "").toUpperCase();
+  const responseCode = Number(error?.responseCode);
 
-function getResendFailureMessage(error) {
-  const statusCode = Number(error?.statusCode);
-  const name = String(error?.name || "").toLowerCase();
-
-  if (statusCode === 401 || name === "missing_api_key" || name === "invalid_api_key") {
-    return "Resend rechazó la autenticación. Revisa en Vercel que RESEND_API_KEY sea válida y esté vigente.";
+  if (code === "EAUTH" || responseCode === 535) {
+    return "El servidor de correo rechazó la autenticación. Revisa en Vercel que SMTP_USER sea gerencia@matsincosrl.com y actualiza SMTP_PASSWORD con la contraseña vigente de esa cuenta.";
   }
-  if (statusCode === 403 || name === "validation_error") {
-    return "Resend rechazó el remitente o los destinatarios. Verifica que el dominio de RESEND_FROM_EMAIL esté verificado en Resend.";
+  if (["ENOTFOUND", "EAI_AGAIN"].includes(code)) {
+    return "No se pudo encontrar mail.matsincosrl.com. Avancehost debe revisar el DNS del servidor de correo.";
   }
-  if (statusCode === 429 || name === "rate_limit_exceeded") {
-    return "Se alcanzó temporalmente el límite de envíos de correo. Inténtalo nuevamente en unos instantes.";
+  if (["ETIMEDOUT", "ECONNECTION", "ESOCKET", "ETLS"].includes(code)) {
+    return "No se pudo establecer conexión segura con mail.matsincosrl.com por SMTP. Pide a Avancehost verificar que permita conexiones desde Vercel por el puerto 465 con SSL/TLS.";
   }
-  return "El servicio de correo rechazó la solicitud. Revisa el registro de ejecución en Vercel o la configuración en Resend.";
+  if (code === "EENVELOPE" || [550, 553].includes(responseCode)) {
+    return "El servidor rechazó el remitente o los destinatarios. Revisa SMTP_FROM y confirma con Avancehost que gerencia@matsincosrl.com puede enviar a Gerencia y Proyectos.";
+  }
+  return "El servidor de correo rechazó la solicitud. Revisa el registro de ejecución en Vercel o consulta a Avancehost.";
 }
 
 export default async function handler(request, response) {
@@ -37,14 +29,12 @@ export default async function handler(request, response) {
     return response.status(405).json({ error: "Método no permitido." });
   }
 
-  const { RESEND_API_KEY, RESEND_FROM_EMAIL, QUOTE_RECIPIENT_EMAIL } = process.env;
-  if (!RESEND_API_KEY) {
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = process.env;
+  if (!SMTP_HOST || !SMTP_PORT || !SMTP_USER || !SMTP_PASSWORD || !SMTP_FROM) {
     return response.status(503).json({ error: "El correo de Matsinco aún no está configurado." });
   }
 
-  const { brief, name, phone, email } = request.body || {};
-  const hasEmailField = email !== undefined && email !== null;
-  const trimmedEmail = typeof email === "string" ? email.trim() : "";
+  const { brief, name, phone } = request.body || {};
   if (
     typeof brief !== "string" ||
     !brief.trim() ||
@@ -54,47 +44,42 @@ export default async function handler(request, response) {
     name.length > 80 ||
     typeof phone !== "string" ||
     phone.length > 40 ||
-    !/^[+\d\s().-]{7,40}$/.test(phone) ||
-    (hasEmailField && typeof email !== "string") ||
-    (trimmedEmail && (trimmedEmail.length > 254 || !emailPattern.test(trimmedEmail)))
+    !/^[+\d\s().-]{7,40}$/.test(phone)
   ) {
     return response.status(400).json({ error: "Revisa los datos de la solicitud e inténtalo nuevamente." });
   }
 
   try {
-    const resend = new Resend(RESEND_API_KEY);
-    const from = RESEND_FROM_EMAIL?.trim() || defaultFrom;
-    const to = resolveRecipients(QUOTE_RECIPIENT_EMAIL);
+    const port = Number(SMTP_PORT);
+    if (![465, 587, 2525].includes(port)) {
+      return response.status(503).json({ error: "El puerto SMTP configurado no es válido." });
+    }
+    const transporter = nodemailer.createTransport({
+      host: SMTP_HOST,
+      port,
+      secure: port === 465,
+      auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
 
-    const payload = {
-      from,
-      to,
+    await transporter.sendMail({
+      from: SMTP_FROM,
+      to: recipients,
       subject: "Nueva solicitud de cotización web · Matsinco",
       text: brief.trim(),
       headers: { "X-Entity-Ref-ID": crypto.randomUUID() },
-    };
-
-    if (trimmedEmail) {
-      payload.replyTo = trimmedEmail;
-    }
-
-    const { error } = await resend.emails.send(payload);
-    if (error) {
-      console.error("Falló el envío de una solicitud Matsinco con Resend:", JSON.stringify({
-        name: error?.name || "UNKNOWN",
-        statusCode: error?.statusCode || null,
-        message: error?.message || "error desconocido",
-      }));
-      return response.status(502).json({ error: getResendFailureMessage(error) });
-    }
+    });
 
     return response.status(200).json({ ok: true });
   } catch (error) {
-    console.error("Falló el envío de una solicitud Matsinco con Resend:", JSON.stringify({
-      name: error?.name || "UNKNOWN",
-      statusCode: error?.statusCode || null,
+    console.error("Falló el envío de una solicitud Matsinco:", JSON.stringify({
+      code: error?.code || "UNKNOWN",
+      responseCode: error?.responseCode || null,
+      command: error?.command || null,
       message: error?.message || "error desconocido",
     }));
-    return response.status(502).json({ error: getResendFailureMessage(error) });
+    return response.status(502).json({ error: getSmtpFailureMessage(error) });
   }
 }
